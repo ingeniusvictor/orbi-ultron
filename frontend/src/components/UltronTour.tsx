@@ -35,7 +35,7 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
         <div className="jv-tour-dots" aria-hidden>
           {steps.map((s, i) => <span key={s} className={i === step ? 'on' : i < step ? 'done' : ''} />)}
         </div>
-        <small className="jv-tour-count">Step {step + 1} of {steps.length} · {steps[step]}</small>
+        <small className="jv-tour-count">{steps[step]} · {step + 1} de {steps.length}</small>
         {step === 0 && (
           <>
             <h2>Soy ORBI</h2>

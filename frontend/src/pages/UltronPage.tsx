@@ -262,9 +262,9 @@ export function UltronPage() {
     onPhone() || localStorage.getItem('ultron.toured') ? null : 0,
   );
   const tourRef = useRef(tour);
-  // A thank-you note each time Ultron starts (a new window); one click closes it.
-  const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('ultron.support'));
-  const closeSupport = () => (sessionStorage.setItem('ultron.support', '1'), setSupport(false));
+  // Upstream credits are available from Settings.
+  const [support, setSupport] = useState(false);
+  const closeSupport = () => setSupport(false);
   const [month, setMonth] = useState({ done: 0, days: 0 });
   const [cup, setCup] = useState(0);
   useEffect(() => {
@@ -1432,13 +1432,13 @@ export function UltronPage() {
           <button
             className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
             onClick={() => setVision((v) => !v)}
-            aria-label={vision ? 'Exit vision mode' : 'Vision mode'}
+            aria-label={vision ? 'Salir del modo visión' : 'Modo visión'}
             aria-pressed={vision}
-            title="Vision mode: show ORBI anything through your webcam"
+            title="Muestra algo a ORBI con la cámara"
           >
             <Eye size={18} />
           </button>
-          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything ORBI did">
+          <button className="jv-icon" onClick={openActions} aria-label="Historial de actividad">
             <History size={18} />
           </button>
           <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Ajustes">
@@ -1450,7 +1450,7 @@ export function UltronPage() {
               shutdown();
               navigate('/');
             }}
-            aria-label="Exit voice mode (Esc)"
+            aria-label="Salir del modo de voz (Esc)"
           >
             <X size={18} />
           </button>
@@ -1466,7 +1466,7 @@ export function UltronPage() {
           </button>
           <div className="jv-body" inert={folded.log}>
           <div ref={logRef} className="jv-log-body" aria-live="polite">
-            {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
+            {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Pulsa el orbe o presiona Espacio para hablar. También puedes escribir abajo.</p>}
             {log.map((l, i) => (l.role !== 'system' || isIgnoredNote(l.text)) && (
               <p key={i} className={`jv-line jv-${l.role}`}>
                 <b>{l.role === 'user' ? 'Tú' : l.role === 'ultron' ? ASSISTANT_NAME : 'Sistema'}</b>
@@ -1498,16 +1498,16 @@ export function UltronPage() {
           </div>
           <div className="jv-mode-pills">
             <button className={`jv-vis-pill ${vision ? 'jv-on' : ''}`} onClick={() => setVision((v) => !v)} aria-pressed={vision}>
-              <Eye size={16} aria-hidden /> {vision ? 'Exit vision' : 'Vision mode'}
+              <Eye size={16} aria-hidden /> {vision ? 'Salir de visión' : 'Modo visión'}
             </button>
             {!onPhone() && (
               <button
                 className={`jv-vis-pill ${pilot ? 'jv-on' : ''}`}
                 onClick={togglePilot}
                 aria-pressed={!!pilot}
-                title="Pilot mode: tell ORBI what to do and it drives your mouse and keyboard. Esc twice stops it."
+                title="ORBI usa el teclado y el ratón. Presiona Esc dos veces para detenerlo."
               >
-                <Crosshair size={16} aria-hidden /> {pilot ? `Pilot · ${pilot.slice(0, 28)}` : 'Pilot mode'}
+                <Crosshair size={16} aria-hidden /> {pilot ? `Piloto · ${pilot.slice(0, 28)}` : 'Modo piloto'}
               </button>
             )}
           </div>
@@ -1548,17 +1548,17 @@ export function UltronPage() {
             </div>
           )}
           <dl>
-            <dt>Model</dt>
-            <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
-            {stats?.gpu && <><dt>Graphics</dt><dd>{stats.gpu.name}</dd></>}
-            <dt>Speed</dt>
-            <dd>{!stats ? 'connecting…' : stats.reply_ms ? `${(stats.reply_ms / 1000).toFixed(1)} s to first word` : 'no reply yet'}</dd>
-            <dt>Ears</dt>
-            <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
-            <dt>Voice</dt>
+            <dt>Modelo</dt>
+            <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'ultron-free' ? 'Nube con respaldo local' : 'Solo local'}</dd>
+            {stats?.gpu && <><dt>Gráficos</dt><dd>{stats.gpu.name}</dd></>}
+            <dt>Velocidad</dt>
+            <dd>{!stats ? 'Conectando…' : stats.reply_ms ? `${(stats.reply_ms / 1000).toFixed(1)} s hasta la respuesta` : 'Esperando la primera respuesta'}</dd>
+            <dt>Reconocimiento</dt>
+            <dd>{settings.ears === 'browser' ? `Navegador · ${settings.lang}` : 'Whisper · local'}</dd>
+            <dt>Voz</dt>
             <dd>{settings.engine === 'ultron' ? ASSISTANT_NAME : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice, settings.lang)?.name.replace(/^Microsoft /, '') || 'Navegador' : `Kokoro · ${settings.kokoroVoice}`}</dd>
-            <dt>Uptime</dt>
-            <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
+            <dt>Tiempo activo</dt>
+            <dd>{stats ? uptime(stats.uptime_s) : 'Conectando…'}</dd>
           </dl>
           </div>
           </div>
@@ -1581,7 +1581,7 @@ export function UltronPage() {
                   <span title={a.result}>{a.result.replace(/^UNTRUSTED DATA from ([^:]+):.*/s, '$1')}</span>
                 </li>
               ))}
-              {!stats?.actions?.length && <li className="jv-hint">Nothing yet. Ask me to do something.</li>}
+              {!stats?.actions?.length && <li className="jv-hint">Aún no hay acciones.</li>}
             </ol>
           </div>
           </div>
@@ -1620,7 +1620,7 @@ export function UltronPage() {
       </main>
 
       <form className="jv-bar" onSubmit={sendTyped}>
-        <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Stop listening' : 'Start listening'}>
+        <button type="button" className={`jv-mic ${listening ? 'on' : ''}`} onClick={onCore} aria-label={listening ? 'Pausar micrófono' : 'Activar micrófono'}>
           {phase === 'speaking' || phase === 'thinking' ? <Square size={18} /> : listening ? <Mic size={20} /> : <MicOff size={20} />}
         </button>
         <label className="sr-only" htmlFor="jv-input">Mensaje para ORBI</label>
@@ -1775,7 +1775,7 @@ export function UltronPage() {
               Brain
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
                 <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
+                <option value="qwen3.5:2b">Ollama · solo local</option>
               </select>
             </label>
 
