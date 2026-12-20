@@ -31,6 +31,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ultron.brand import ASSISTANT_NAME, WAKE_PATTERN
+from ultron.core.config import load_config
 from ultron.core.paths import get_config_dir
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
@@ -533,6 +534,18 @@ _STARTED = time.time()
 
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
+    config = load_config()
+    configured = config.intelligence.default_model if config.engine.default == "ollama" else ""
+    model = (
+        os.environ.get("ORBI_LOCAL_MODEL")
+        or os.environ.get("OMNIROUTE_LOCAL_FALLBACK")
+        or (configured if configured != "ultron-free" else "")
+        or LOCAL_MODEL
+    )
+    try:
+        context = max(1024, min(32768, int(os.environ.get("ORBI_LOCAL_CONTEXT", "4096"))))
+    except ValueError:
+        context = 4096
     identity = {
         "role": "system",
         "content": (
@@ -561,9 +574,9 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     r = httpx.post(
         f"{LOCAL_URL}/api/chat",
         json={
-            "model": LOCAL_MODEL,
+            "model": model,
             "messages": local_messages,
-            "options": {"num_predict": 700},
+            "options": {"num_predict": 700, "num_ctx": context},
             "stream": False,
             "think": False,
         },
@@ -571,7 +584,7 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
         timeout=120,
     )
     r.raise_for_status()
-    _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
+    _BRAIN.update(model=model, ms=int((time.time() - t) * 1000))
     return r.json()["message"]
 
 
@@ -1917,6 +1930,20 @@ def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
 
     assistant_tools.remember_said(text)
     return {"text": text, "draft_pending": pending}
+
+
+@ultron_router.post("/v1/ultron/daily-brief")
+def ultron_daily_brief(request: Request) -> Response:
+    """Return a private read-only briefing outside the chat and tool pipeline."""
+    _check(request, json_body=True)
+    _local_only(request)
+    from ultron.server import daily_brief
+
+    return Response(
+        content=json.dumps({"text": daily_brief.summary()}, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @ultron_router.post("/v1/ultron/reply/stream")

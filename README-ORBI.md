@@ -59,6 +59,12 @@ Para desactivar el perfil, renombra ese archivo.
 En [la comparación con Jarvis](docs/orbi-jarvis.md) se documenta cómo usar
 Claude Code para desarrollar ORBI con una suscripción y qué queda pendiente.
 
+## Resumen diario y modelos por equipo
+
+Pulsa el icono de calendario en el HUD o di «Orbi, resumen diario» en el
+escritorio. El resumen usa reglas sobre los asuntos recientes de Gmail y el
+calendario del día. [Conexiones de solo lectura y configuración de Ollama](docs/orbi-resumen.md).
+
 ## Configuracion privada
 
 Las claves y datos personales viven fuera del repositorio, en

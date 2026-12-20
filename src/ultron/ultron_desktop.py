@@ -354,7 +354,7 @@ class Mouth:
 
     def __init__(self, settings: dict):
         self.s = settings
-        self.q: queue.Queue[tuple[int, str]] = queue.Queue()
+        self.q: queue.Queue[tuple[int, str, bool]] = queue.Queue()
         # Sentences are synthesized one ahead of playback, so there's no gap between them.
         self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
         self.gen = 0
@@ -368,9 +368,9 @@ class Mouth:
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
-    def say(self, text: str) -> None:
+    def say(self, text: str, *, private: bool = False) -> None:
         if re.search(r"[a-z0-9]", text, re.I):
-            self.q.put((self.gen, text))
+            self.q.put((self.gen, text, private))
 
     def stop(self) -> None:
         import sounddevice as sd
@@ -412,11 +412,11 @@ class Mouth:
 
     def _synth(self) -> None:
         while True:
-            gen, text = self.q.get()
+            gen, text, private = self.q.get()
             if gen != self.gen:
                 continue
             audio = None
-            if not self.s["private_voice"]:
+            if not private and not self.s["private_voice"]:
                 try:
                     audio = self._edge(text)
                 except Exception as exc:
@@ -482,6 +482,21 @@ class Brain:
         self.history: list[dict] = []
 
     def ask(self, text: str, on_text=None) -> str:
+        from ultron.server.daily_brief import requested
+
+        if requested(text):
+            gen = self.mouth.gen
+            try:
+                response = httpx.post(f"{API}/v1/ultron/daily-brief", json={}, timeout=35)
+                response.raise_for_status()
+                brief = response.json()["text"]
+            except (httpx.HTTPError, ValueError, KeyError):
+                brief = "No pude abrir el resumen diario. Verifica que ORBI esté iniciado."
+            if gen == self.mouth.gen:
+                self.mouth.say(brief, private=True)
+                if on_text:
+                    on_text(brief)
+            return brief
         self.history.append({"role": "user", "content": text})
         messages = [
             {"role": "system", "content": self.SYSTEM},

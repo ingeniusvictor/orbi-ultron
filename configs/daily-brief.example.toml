@@ -1,0 +1,3 @@
+# Copia este ejemplo a %USERPROFILE%\.openjarvis\daily-brief.toml.
+# Alternativa opcional a OAuth para Calendar. Conserva el archivo privado.
+google_calendar_ics = ""

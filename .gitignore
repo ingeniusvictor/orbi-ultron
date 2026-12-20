@@ -39,6 +39,9 @@ Thumbs.db
 # Secrets
 /PERFIL.md
 cloud-keys.env
+daily-brief.toml
+orbi-brief-google-token.json
+client_secret*.json
 .env
 .env.*
 # ...but keep checked-in example/templates (never contain real secrets)

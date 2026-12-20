@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 from ultron.brand import ASSISTANT_NAME, WAKE_PATTERN, WAKE_WORD, creator_name
 from ultron.engine.openai_compat_engines import OmniRouteEngine
@@ -34,6 +35,16 @@ def test_cloud_model_identity_is_normalized_to_orbi() -> None:
 def test_profile_is_only_sent_to_on_device_ollama(monkeypatch, tmp_path) -> None:
     (tmp_path / "PERFIL.md").write_text("Mi alias es Nube.", encoding="utf-8")
     monkeypatch.setattr(ultron_brain, "get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        ultron_brain,
+        "load_config",
+        lambda: SimpleNamespace(
+            engine=SimpleNamespace(default="ollama"),
+            intelligence=SimpleNamespace(default_model="qwen3.5:4b"),
+        ),
+    )
+    monkeypatch.delenv("ORBI_LOCAL_MODEL", raising=False)
+    monkeypatch.delenv("OMNIROUTE_LOCAL_FALLBACK", raising=False)
     requests = []
 
     def post(url, *, json, **kwargs):
@@ -52,6 +63,7 @@ def test_profile_is_only_sent_to_on_device_ollama(monkeypatch, tmp_path) -> None
 
     assert "Mi alias es Nube." in requests[0]["messages"][1]["content"]
     assert requests[1]["messages"][1:] == messages
+    assert requests[0]["model"] == "qwen3.5:4b"
 
 
 def test_spanish_identity_uses_verified_attribution(monkeypatch) -> None:

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, Crosshair, Eye, History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -101,6 +101,7 @@ const IDLE_RECORDER_RESET_MS = 12000;
 const HISTORY_LIMIT = 12;
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*((orbi|orbit|ultron)\W+)?((start (a )?)?(new|fresh) (conversation|chat)|forget (this|our) (conversation|chat)|nueva conversaci[oó]n|nuevo chat)\W*$/i;
+const DAILY_BRIEF = /^\W*(?:(?:hola|oye)\s+)?(?:(?:orbi|orby|orbit)[\s,]+)?(?:(?:dame|lee|mu[eé]strame)(?:\s+(?:mi|el))?\s+)?(?:resumen diario|resumen de hoy|resumen del d[ií]a|qu[eé] citas tengo hoy|qu[eé] tengo urgente hoy|mi agenda de hoy)\W*$/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
 const LEARN_VOICE = /\b((learn|train on|record|set up|remember) my voice|aprende mi voz)\b/i;
@@ -813,6 +814,36 @@ export function UltronPage() {
       say({ role: 'user', text });
       if (LEARN_VOICE.test(text)) setTour(VOICE);
 
+      if (DAILY_BRIEF.test(text)) {
+        try {
+          if (onPhone()) {
+            say({ role: 'ultron', text: 'Abre el resumen diario en el equipo donde corre ORBI.' });
+            return;
+          }
+          const response = await fetch('/v1/ultron/daily-brief', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: '{}',
+            signal: abort.signal,
+          });
+          if (!response.ok) throw new Error('No se pudo leer el resumen');
+          const brief = (await response.json()).text as string;
+          if (runId !== runIdRef.current) return;
+          // Keep sensitive details out of the model history, cloud TTS and microphone loop.
+          say({ role: 'ultron', text: brief });
+        } catch {
+          if (runId === runIdRef.current) {
+            say({ role: 'ultron', text: 'No pude abrir el resumen diario. Verifica que ORBI esté iniciado.' });
+          }
+        } finally {
+          if (runId === runIdRef.current) {
+            abortRef.current = null;
+            resume();
+          }
+        }
+        return;
+      }
+
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
@@ -865,7 +896,7 @@ export function UltronPage() {
         : onPhone()
           ? [[`${hub()}/v1/chat/completions`, localBody, authHeaders()]] // /omni is the PC's dev proxy only
           : s.model === LOCAL_MODEL
-          ? [['/v1/chat/completions', localBody, authHeaders()]]
+          ? []
           : [
               // reasoning_effort none: Nemotron otherwise "thinks" silently first
               // (~1.7s vs 0.6s to first word); every combo model accepts it.
@@ -1438,6 +1469,12 @@ export function UltronPage() {
           >
             <Eye size={18} />
           </button>
+          {!onPhone() && (
+            <button className="jv-icon" title="Resumen diario de correo y agenda" aria-label="Resumen diario"
+              onClick={() => { interrupt(); void stopRecorder(); void respond('Resumen diario'); }}>
+              <CalendarDays size={18} aria-hidden />
+            </button>
+          )}
           <button className="jv-icon" onClick={openActions} aria-label="Historial de actividad">
             <History size={18} />
           </button>
@@ -1775,7 +1812,7 @@ export function UltronPage() {
               Brain
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
                 <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Ollama · solo local</option>
+                <option value="qwen3.5:2b">Ollama · modelo configurado en este equipo</option>
               </select>
             </label>
 
@@ -2116,7 +2153,7 @@ const CSS = `
 .jv-right{position:absolute;top:8px;right:24px;bottom:8px;width:min(320px,26vw);display:flex;flex-direction:column;gap:12px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:8px;mask-image:linear-gradient(#000 calc(100% - 24px),transparent)}
 .jv-right>.jv-panel{flex:none}
 .jv-log-body{overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.jv-line{flex:none;margin:0;font-size:15px;line-height:1.55}
+.jv-line{flex:none;margin:0;font-size:15px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .jv-line b{display:block;font:600 11px/1.6 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
 .jv-ultron b{color:var(--acc)}
 .jv-system{color:#ffb4a8;font-size:13px}
