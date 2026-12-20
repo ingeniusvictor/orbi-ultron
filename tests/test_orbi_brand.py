@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from ultron.brand import ASSISTANT_NAME, WAKE_PATTERN, WAKE_WORD, creator_name
@@ -74,3 +75,37 @@ def test_spanish_identity_uses_verified_attribution(monkeypatch) -> None:
     assert list(ultron_brain.reply_events("identity", messages, local_only=True)) == [
         "Soy ORBI, tu asistente personal basado en Open Ultron y OpenJarvis."
     ]
+
+
+def test_ollama_stream_exposes_first_phrase_before_reading_the_rest(monkeypatch):
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools, "is_own_echo", lambda text: False)
+    monkeypatch.setattr(ultron_brain, "LOCAL_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("ORBI_LOCAL_MODEL", "qwen3.5:2b")
+    seen = []
+
+    def lines():
+        yield '{"message":{"thinking":"ignorar"},"done":false}'
+        yield '{"message":{"content":"Primera frase. "},"done":false}'
+        seen.append("second chunk")
+        yield '{"message":{"content":"Segunda frase."},"done":false}'
+        yield '{"done":true}'
+
+    @contextmanager
+    def stream(method, url, *, json, trust_env, timeout):
+        assert method == "POST"
+        assert url.endswith("/api/chat")
+        assert json["stream"] is True
+        assert json["model"] == "qwen3.5:2b"
+        assert json["think"] is False and trust_env is False
+        yield SimpleNamespace(raise_for_status=lambda: None, iter_lines=lines)
+
+    monkeypatch.setattr(ultron_brain.httpx, "stream", stream)
+    messages = [{"role": "user", "content": "Cuéntame sobre los planetas."}]
+    events = ultron_brain.reply_events("stream-test", messages, local_only=True)
+    assert next(events)["type"] == "effort"
+    assert next(events) == "Primera frase. "
+    assert not seen
+    assert list(events) == ["Segunda frase."]
+    assert seen == ["second chunk"]

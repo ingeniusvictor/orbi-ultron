@@ -532,8 +532,7 @@ _BRAIN: dict[str, Any] = {"model": "", "ms": 0}
 _STARTED = time.time()
 
 
-def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
-    t = time.time()
+def _local_request(messages: list[dict[str, Any]], *, stream: bool) -> tuple[dict, bool]:
     config = load_config()
     configured = config.intelligence.default_model if config.engine.default == "ollama" else ""
     model = (
@@ -571,21 +570,59 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
                     + profile
                 ),
             })
+    return {
+        "model": model,
+        "messages": local_messages,
+        "options": {"num_predict": 700, "num_ctx": context},
+        "stream": stream,
+        "think": False,
+    }, on_device
+
+
+def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    t = time.monotonic()
+    body, on_device = _local_request(messages, stream=False)
     r = httpx.post(
         f"{LOCAL_URL}/api/chat",
-        json={
-            "model": model,
-            "messages": local_messages,
-            "options": {"num_predict": 700, "num_ctx": context},
-            "stream": False,
-            "think": False,
-        },
+        json=body,
         trust_env=not on_device,
         timeout=120,
     )
     r.raise_for_status()
-    _BRAIN.update(model=model, ms=int((time.time() - t) * 1000))
+    _BRAIN.update(model=body["model"], ms=int((time.monotonic() - t) * 1000))
     return r.json()["message"]
+
+
+def _local_stream(messages: list[dict[str, Any]]):
+    """Forward Ollama content as it arrives, without waiting for the last token."""
+    start = time.monotonic()
+    body, on_device = _local_request(messages, stream=True)
+    sent_text = False
+    with httpx.stream(
+        "POST",
+        f"{LOCAL_URL}/api/chat",
+        json=body,
+        trust_env=not on_device,
+        timeout=120,
+    ) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line:
+                continue
+            event = json.loads(line)
+            if event.get("error"):
+                raise RuntimeError("Ollama returned a streaming error")
+            content = (event.get("message") or {}).get("content") or ""
+            if content:
+                sent_text = sent_text or bool(content.strip())
+                yield content
+            if event.get("done"):
+                break
+        else:
+            raise RuntimeError("Ollama stream closed before completion")
+    _BRAIN.update(model=body["model"], ms=int((time.monotonic() - start) * 1000))
+    if not sent_text:
+        yield "Ollama devolvió una respuesta vacía."
 
 
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
@@ -1555,7 +1592,7 @@ def reply_events(
     if local_only:
         _DRAFTS.pop(conv, None)
         yield {"type": "effort", "level": "easy", "round": 0}
-        yield _local(messages).get("content") or "Ollama devolvió una respuesta vacía."
+        yield from _local_stream(messages)
         return
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:

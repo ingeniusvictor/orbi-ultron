@@ -120,12 +120,14 @@ class KokoroTTSBackend(TTSBackend):
         model_path: str = "",
         device: str = "auto",
         max_cached_pipelines: int = 4,
+        local_files_only: bool = False,
     ) -> None:
         if max_cached_pipelines < 1:
             raise ValueError("max_cached_pipelines must be at least 1")
         self._model_path = model_path
         self._device = device
         self._max_cached_pipelines = max_cached_pipelines
+        self._local_files_only = local_files_only
         self._model: Any | None = None
         self._pipelines: OrderedDict[str, Any] = OrderedDict()
         # Pipeline creation and inference are both guarded: KPipeline is not
@@ -235,6 +237,18 @@ class KokoroTTSBackend(TTSBackend):
         model_kwargs: Dict[str, Any] = {"repo_id": _KOKORO_REPO_ID}
         if self._model_path:
             model_kwargs["model"] = self._model_path
+        if self._local_files_only:
+            from huggingface_hub import hf_hub_download
+
+            model_kwargs["config"] = hf_hub_download(
+                _KOKORO_REPO_ID, "config.json", local_files_only=True
+            )
+            if not self._model_path:
+                model_kwargs["model"] = hf_hub_download(
+                    _KOKORO_REPO_ID,
+                    KModel.MODEL_NAMES[_KOKORO_REPO_ID],
+                    local_files_only=True,
+                )
         try:
             self._model = KModel(**model_kwargs).to(device).eval()
         except RuntimeError as exc:
@@ -276,8 +290,15 @@ class KokoroTTSBackend(TTSBackend):
         lang_code = self._lang_for_voice(voice_id)
         with self._pipeline_lock:
             pipeline = self._ensure_pipeline(lang_code)
+            voice = voice_id
+            if self._local_files_only:
+                from huggingface_hub import hf_hub_download
+
+                voice = hf_hub_download(
+                    _KOKORO_REPO_ID, f"voices/{voice_id}.pt", local_files_only=True
+                )
             samples = []
-            for _, _, audio in pipeline(text, voice=voice_id, speed=speed):
+            for _, _, audio in pipeline(text, voice=voice, speed=speed):
                 samples.append(audio)
 
         if not samples:

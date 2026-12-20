@@ -10,8 +10,7 @@ Privacy by design:
   after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
 - After a reply ORBI listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
-- "Private voice" in the tray speaks with the offline Windows voice, so reply
-  text isn't sent to Microsoft's online neural voice either.
+- The tray offers local Windows and Kokoro voices that keep reply text on the PC.
 - The mic pauses while the HUD page is listening (no double answers), and
   "Listening" in the tray turns it off completely.
 """
@@ -20,6 +19,7 @@ from __future__ import annotations
 
 import collections
 import ctypes
+import io
 import json
 import logging
 import os
@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -70,6 +71,11 @@ _DEFAULTS = {
     "follow_up_s": 8,
     "pause_s": 1.1,
 }
+_VOICE_MODES = {
+    "edge": "Neural por internet",
+    "kokoro": "Neural local en español (Kokoro)",
+    "sapi": "Voz local de Windows",
+}
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
 )
@@ -104,6 +110,13 @@ def load_settings() -> dict:
 
 def save_settings(s: dict) -> None:
     SETTINGS.write_text(json.dumps(s, indent=1), encoding="utf-8")
+
+
+def _voice_mode(settings: dict) -> str:
+    mode = settings.get("voice_mode")
+    if isinstance(mode, str) and mode in _VOICE_MODES:
+        return mode
+    return "sapi" if settings.get("private_voice") else "edge"
 
 
 def load_env() -> None:
@@ -349,28 +362,71 @@ def is_barge_in(heard: str, said: list[str]) -> bool:
     return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
 
 
+@dataclass(slots=True)
+class VoiceTiming:
+    speech_end: float
+    stt_start: float
+    stt_end: float
+    reply_start: float = 0
+    first_text: float = 0
+    queued: float = 0
+    synth_start: float = 0
+    synth_end: float = 0
+
+    def report(
+        self, submitted: float, output_latency: float, audio: tuple[np.ndarray, int]
+    ) -> None:
+        samples, sample_rate = audio
+        audible = np.flatnonzero(np.abs(samples) > 0.005)
+        if not len(audible):
+            return
+        leading = int(audible[0]) // (samples.shape[1] if samples.ndim == 2 else 1)
+        estimate = submitted + output_latency + leading / sample_rate
+        log.info(
+            "ORBI_VOICE_TIMING fin_a_audio_ms=%d deteccion_ms=%d stt_ms=%d "
+            "texto_ms=%d frase_ms=%d cola_ms=%d tts_ms=%d salida_ms=%d",
+            round((estimate - self.speech_end) * 1000),
+            round((self.stt_start - self.speech_end) * 1000),
+            round((self.stt_end - self.stt_start) * 1000),
+            round((self.first_text - self.reply_start) * 1000),
+            round((self.queued - self.reply_start) * 1000),
+            round((self.synth_start - self.queued) * 1000),
+            round((self.synth_end - self.synth_start) * 1000),
+            round((estimate - self.synth_end) * 1000),
+        )
+
+
 class Mouth:
     """Speaks sentences in order on its own thread; stop() cuts it off at once."""
 
     def __init__(self, settings: dict):
         self.s = settings
-        self.q: queue.Queue[tuple[int, str, bool]] = queue.Queue()
+        self.q: queue.Queue[tuple[int, str, bool, VoiceTiming | None]] = queue.Queue()
         # Sentences are synthesized one ahead of playback, so there's no gap between them.
-        self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
+        self.ready: queue.Queue[
+            tuple[int, str, tuple[np.ndarray, int] | None, VoiceTiming | None]
+        ] = queue.Queue()
         self.gen = 0
         self.busy = False
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self._sapi = None
+        self._kokoro = None
         from ultron import ultron_voice
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
-    def say(self, text: str, *, private: bool = False) -> None:
-        if re.search(r"[a-z0-9]", text, re.I):
-            self.q.put((self.gen, text, private))
+    def say(
+        self, text: str, *, private: bool = False, timing: VoiceTiming | None = None
+    ) -> bool:
+        if not re.search(r"[a-z0-9]", text, re.I):
+            return False
+        if timing:
+            timing.queued = time.perf_counter()
+        self.q.put((self.gen, text, private, timing))
+        return True
 
     def stop(self) -> None:
         import sounddevice as sd
@@ -391,10 +447,34 @@ class Mouth:
     def speaking(self) -> bool:
         return self.busy or not self.q.empty() or not self.ready.empty()
 
-    def _edge(self, text: str) -> np.ndarray | None:
+    def _edge(self, text: str) -> tuple[np.ndarray, int] | None:
         from ultron import ultron_voice
 
         return ultron_voice.synth(text, self.s.get("voice") or None)
+
+    def _synthesize(self, text: str, *, private: bool) -> tuple[np.ndarray, int] | None:
+        mode = "sapi" if private else _voice_mode(self.s)
+        if mode == "sapi":
+            return None
+        try:
+            if mode == "edge":
+                return self._edge(text)
+            import soundfile as sf
+
+            from ultron.speech.kokoro_tts import KokoroTTSBackend
+
+            if self._kokoro is None:
+                self._kokoro = KokoroTTSBackend(device="cpu", local_files_only=True)
+            result = self._kokoro.synthesize(text, voice_id="ef_dora")
+            if result.audio:
+                return sf.read(io.BytesIO(result.audio), dtype="float32")
+        except Exception as exc:
+            log.warning(
+                "%s voice failed (%s); using the Windows voice",
+                mode,
+                type(exc).__name__,
+            )
+        return None
 
     def _local(self, text: str, gen: int) -> None:
         import comtypes.client
@@ -412,19 +492,15 @@ class Mouth:
 
     def _synth(self) -> None:
         while True:
-            gen, text, private = self.q.get()
+            gen, text, private, timing = self.q.get()
             if gen != self.gen:
                 continue
-            audio = None
-            if not private and not self.s["private_voice"]:
-                try:
-                    audio = self._edge(text)
-                except Exception as exc:
-                    log.warning(
-                        "Online voice failed (%s); using the offline voice",
-                        type(exc).__name__,
-                    )
-            self.ready.put((gen, text, audio))
+            if timing:
+                timing.synth_start = time.perf_counter()
+            audio = self._synthesize(text, private=private)
+            if timing:
+                timing.synth_end = time.perf_counter()
+            self.ready.put((gen, text, audio, timing))
 
     def _loop(self) -> None:
         import comtypes
@@ -432,7 +508,7 @@ class Mouth:
 
         comtypes.CoInitialize()
         while True:
-            gen, text, audio = self.ready.get()
+            gen, text, audio, timing = self.ready.get()
             if gen != self.gen:
                 continue
             self.busy = True
@@ -442,6 +518,10 @@ class Mouth:
                     if audio is not None:
                         with AUDIO_LOCK:
                             sd.play(*audio)
+                            if timing:
+                                timing.report(
+                                    time.perf_counter(), sd.get_stream().latency, audio
+                                )
                             sd.wait()
                     else:
                         self._local(text, gen)
@@ -481,7 +561,7 @@ class Brain:
         self.mouth = mouth
         self.history: list[dict] = []
 
-    def ask(self, text: str, on_text=None) -> str:
+    def ask(self, text: str, on_text=None, *, timing: VoiceTiming | None = None) -> str:
         from ultron.server.daily_brief import requested
 
         if requested(text):
@@ -504,6 +584,18 @@ class Brain:
         ]
         gen = self.mouth.gen
         full = pending = ""
+        if timing:
+            timing.reply_start = time.perf_counter()
+
+        def speak(phrase: str) -> None:
+            nonlocal timing
+            phrase = _persona(phrase)
+            if timing:
+                if self.mouth.say(phrase, timing=timing):
+                    timing = None
+            else:
+                self.mouth.say(phrase)
+
         try:
             with httpx.stream(
                 "POST",
@@ -515,17 +607,21 @@ class Brain:
                 for delta in r.iter_text():
                     if gen != self.mouth.gen:  # interrupted
                         break
+                    if timing and not timing.first_text and delta.strip():
+                        timing.first_text = time.perf_counter()
                     full += delta
                     pending += delta
                     while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
-                        self.mouth.say(_persona(m.group(1)))
+                        speak(m.group(1))
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
             full = full or "No pude conectarme al modelo. Comprueba que Ollama esté abierto."
             pending = pending or full
         if gen == self.mouth.gen:
-            self.mouth.say(_persona(pending))
+            if timing and not timing.first_text:
+                timing.first_text = time.perf_counter()
+            speak(pending)
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
         return full
@@ -579,6 +675,12 @@ class Ears:
     def __init__(self, app: UltronApp):
         self.app = app
         self.restart = threading.Event()
+        self.timing = os.environ.get("ORBI_VOICE_TIMING") == "1"
+
+    @staticmethod
+    def _frame_end(stream) -> float:
+        """Estimate when the latest input block arrived, allowing for queued audio."""
+        return time.perf_counter() - stream.read_available / SR
 
     def _models(self):
         from faster_whisper import WhisperModel
@@ -603,7 +705,8 @@ class Ears:
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
-        log.info("Burst: %r", heard.strip()[:80])
+        if os.environ.get("ORBI_VOICE_TIMING") != "1":
+            log.info("Burst: %r", heard.strip()[:80])
         return heard
 
     def run(self) -> None:
@@ -665,9 +768,11 @@ class Ears:
             # mic, so only a much louder voice counts.
             echoing = mouth.speaking or time.time() - mouth.last_spoke < 0.6
             loud = level > max(noise * (6 if echoing else 3), 500)
+            measuring = self.timing and loud and _voice_mode(s) == "kokoro"
+            voice_end = self._frame_end(stream) if measuring else None
             if follow and loud:
                 self.app.set_state("hearing")
-                self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
+                self._hear(stream, stt, [*pre, chunk], noise, False, voice_end)
                 pre.clear()
             elif loud:
                 frames, quiet, peak = [chunk], 0, level
@@ -677,6 +782,8 @@ class Ears:
                     c = stream.read(CHUNK)[0][:, 0]
                     frames.append(c)
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
+                    if measuring and lv > max(noise * 2.5, 400):
+                        voice_end = self._frame_end(stream)
                     peak = max(peak, lv)
                     quiet = quiet + 1 if lv < max(noise * 1.8, 250) else 0
                 audio = np.concatenate([*pre, *frames]).astype(np.float32) / 32768.0
@@ -695,7 +802,7 @@ class Ears:
                 if _WAKE_ANY.search(heard) and voice_id.is_owner(audio):
                     mouth.stop()
                     self.app.set_state("hearing")
-                    self._hear(stream, stt, frames, noise, wake_word=True)
+                    self._hear(stream, stt, frames, noise, True, voice_end)
                 elif (
                     mouth.speaking
                     and is_barge_in(
@@ -707,7 +814,7 @@ class Ears:
                     log.info("Barge-in")
                     mouth.stop()
                     self.app.set_state("hearing")
-                    self._hear(stream, stt, frames, noise, wake_word=False)
+                    self._hear(stream, stt, frames, noise, False, voice_end)
             else:
                 pre.append(chunk)
                 noise = noise * 0.98 + level * 0.02 if not mouth.speaking else noise
@@ -715,7 +822,9 @@ class Ears:
                     "speaking" if mouth.speaking else "follow" if follow else "idle"
                 )
 
-    def _hear(self, stream, stt, frames, noise, wake_word: bool) -> None:
+    def _hear(
+        self, stream, stt, frames, noise, wake_word: bool, voice_end: float | None = None
+    ) -> None:
         s = self.app.s
         start = last_voice = time.time()
         voiced = bool(frames)
@@ -726,6 +835,8 @@ class Ears:
                 noise * 2.5, 400
             ):
                 last_voice, voiced = time.time(), True
+                if voice_end is not None:
+                    voice_end = self._frame_end(stream)
             if voiced and time.time() - last_voice > s["pause_s"]:
                 break
             if not voiced and time.time() - start > 5:
@@ -738,6 +849,7 @@ class Ears:
         self.app.set_state("thinking")
         # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
         # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
+        stt_start = time.perf_counter()
         segs, _ = stt.transcribe(
             audio,
             language="es",
@@ -747,8 +859,10 @@ class Ears:
             hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
         )
         text = " ".join(seg.text for seg in segs).strip()
+        stt_end = time.perf_counter()
         text = _WAKE_PREFIX.sub("", text).strip()
-        log.info("Heard: %s", text[:200])
+        if not self.timing:
+            log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
                 self.app.mouth.say("Te escucho.")
@@ -767,7 +881,10 @@ class Ears:
             self.app.conversing = False
             return
         self.app.conversing = True
-        threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
+        timing = VoiceTiming(voice_end, stt_start, stt_end) if voice_end is not None else None
+        threading.Thread(
+            target=self.app.brain.ask, args=(text,), kwargs={"timing": timing}, daemon=True
+        ).start()
 
 
 # -- HUD window + floating widget ------------------------------------------------------------------
@@ -1230,6 +1347,13 @@ class UltronApp:
 
         return fn
 
+    def _set_voice_mode(self, mode: str):
+        def select(_icon, _item):
+            self.s["voice_mode"] = mode
+            save_settings(self.s)
+
+        return select
+
     def menu(self):
         import pystray
         from pystray import MenuItem as Item
@@ -1243,6 +1367,15 @@ class UltronApp:
             )
             for n in list_mics()
         ]
+        voices = [
+            Item(
+                label,
+                self._set_voice_mode(mode),
+                checked=lambda _i, mode=mode: _voice_mode(self.s) == mode,
+                radio=True,
+            )
+            for mode, label in _VOICE_MODES.items()
+        ]
         return pystray.Menu(
             Item(f"Open {ASSISTANT_NAME}", lambda *_: open_hud(), default=True),
             Item(
@@ -1255,11 +1388,7 @@ class UltronApp:
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
-            Item(
-                "Private voice (offline, robotic)",
-                self._toggle("private_voice"),
-                checked=lambda _i: self.s["private_voice"],
-            ),
+            Item("Voz", pystray.Menu(*voices)),
             Item("Microphone", pystray.Menu(*mics)),
             Item(
                 "Start with Windows",

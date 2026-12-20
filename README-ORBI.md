@@ -42,10 +42,10 @@ uv run orbi gui
 
 Luego abre `http://localhost:5173/orbi`.
 
-En Ajustes puedes elegir la voz neural de ORBI o una voz del navegador.
-La voz neural usa Edge TTS por internet y envía el texto que va a leer.
-El modo **Private voice** de la bandeja de Windows usa SAPI y prefiere una
-voz en español si está instalada. Puedes empezar usando solo el chat escrito.
+En el HUD, Ajustes permite elegir la voz neural de ORBI o una voz del navegador.
+Edge TTS funciona por internet y recibe el texto que va a leer. En la bandeja
+de Windows, el menú **Voz** ofrece Edge, la voz neural local Kokoro en español
+y la voz local de Windows. [Preparar Kokoro y ver la comparativa](docs/orbi-voz-y-asistentes.md).
 
 ## Perfil personal
 
