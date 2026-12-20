@@ -10,7 +10,7 @@ import click
 
 @click.group()
 def gateway() -> None:
-    """Manage the Ultron multi-channel gateway."""
+    """Manage the ORBI multi-channel gateway."""
 
 
 @gateway.command()

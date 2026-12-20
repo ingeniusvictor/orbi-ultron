@@ -1,26 +1,22 @@
-"""Startup banner — Ultron wordmark + tagline."""
+"""Startup banner - ORBI wordmark + tagline."""
 
 from __future__ import annotations
 
-# "Ultron" rendered in the figlet "standard" font. Stored as plain text
-# (no inline Rich markup) so the backslashes in the glyphs don't collide with
-# Rich's [tag] markup or Python raw-string escaping — colour is applied at
-# print time via a style argument. The "standard" font renders a clearly
-# readable capital J (the bottom-left \___/ hook), unlike the cramped prior
-# art where the J read as an I.
+# Stored as plain text so the glyphs do not collide with Rich markup.
+
 _WORDMARK = (
-    " _   _ _ _                   ",
-    "| | | | | |_ _ __ ___  _ __  ",
-    "| | | | | __| '__/ _ \\| '_ \\ ",
-    "| |_| | | |_| | | (_) | | | |",
-    " \\___/|_|\\__|_|  \\___/|_| |_|",
+    "  ___  ____  ____ ___ ",
+    " / _ \\|  _ \\| __ )_ _|",
+    "| | | | |_) |  _ \\| | ",
+    "| |_| |  _ <| |_) | | ",
+    " \\___/|_| \\_\\____/___|",
 )
 
-_TAGLINE = "Personal AI, On Personal Devices"
+_TAGLINE = "Tu IA personal, en tu computadora"
 
 
 def print_banner(quiet: bool = False) -> None:
-    """Print the Ultron startup banner. No-op when quiet."""
+    """Print the ORBI startup banner. No-op when quiet."""
     if quiet:
         return
     try:

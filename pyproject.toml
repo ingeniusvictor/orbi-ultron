@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "OpenJarvis"
 dynamic = ["version"]
-description = "Ultron — personal AI assistant backend with composable intelligence primitives"
+description = "ORBI - personal AI assistant built on OpenUltron and OpenJarvis"
 readme = "README.md"
 # Upper bound: numpy 2.2.x (pinned transitively via datasets/pandas) ships no
 # cp314 Windows wheel, so under Python 3.14 uv would compile numpy from source
@@ -228,6 +228,7 @@ docs = [
 
 
 [project.scripts]
+orbi = "ultron.cli:main"
 ultron = "ultron.cli:main"
 openjarvis-eval = "ultron.evals.cli:main"
 

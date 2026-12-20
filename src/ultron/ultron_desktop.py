@@ -1,5 +1,5 @@
-"""Ultron desktop app: a tray icon that keeps Ultron running in the background
-and always listening for "Ultron".
+"""ORBI desktop app: a tray icon that keeps the assistant running in the background
+and always listening for "Orbi".
 
 Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop
 (the tray menu can also make it start with Windows).
@@ -8,7 +8,7 @@ Privacy by design:
 - Microphone audio never leaves this PC. The wake word (openWakeWord) and
   speech-to-text (faster-whisper) both run locally. Only the sentence you say
   after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
-- After a reply Ultron listens for a follow-up for a few seconds only, so
+- After a reply ORBI listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
 - "Private voice" in the tray speaks with the offline Windows voice, so reply
   text isn't sent to Microsoft's online neural voice either.
@@ -25,6 +25,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -38,6 +39,12 @@ import httpx
 import numpy as np
 
 from ultron import voice_id
+from ultron.brand import (
+    ASSISTANT_NAME,
+    WAKE_PATTERN,
+    WAKE_WORD,
+    creator_name,
+)
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +53,7 @@ KEYS = HOME_DIR / "cloud-keys.env"
 SETTINGS = HOME_DIR / "desktop.json"
 API = "http://127.0.0.1:8000"
 HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hold these
-HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
+HUD = "http://localhost:5173/orbi"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -67,15 +74,16 @@ _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
 )
 _STOP = re.compile(
-    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
+    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup|para|espera|cancela|silencio)\b\W*$",
+    re.I,
 )
-# ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
+# Speech-to-text variants live in ultron.brand so the desktop and HUD agree.
+_ULTRON = WAKE_PATTERN  # internal name retained for upstream compatibility
+_WAKE_PREFIX = re.compile(r"^\W*(hola|oye|hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
-)  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+)  # detection: the configured wake word anywhere in the burst
+_STT_HINTS = f"{WAKE_WORD}, calendario, recordatorio, Telegram, Gmail, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -102,6 +110,7 @@ def load_env() -> None:
     """Same environment as 'Start Ultron.cmd' (keys stay in memory, never logged)."""
     for k, v in {
         "OMNIROUTE_SERVER_HOST": "127.0.0.1",
+        "ORBI_LOCAL_CHAT": "1",
         "ULTRON_NUM_CTX": "8192",
         "ULTRON_NUM_GPU": "999",
         "UV_NO_SYNC": "1",
@@ -146,7 +155,7 @@ def _is_ultron(port: int) -> bool:
 def _is_hud(port: int) -> bool:
     try:
         return (
-            "<title>Ultron</title>"
+            "<title>ORBI</title>"
             in httpx.get(f"http://localhost:{port}/", timeout=2).text
         )
     except httpx.HTTPError:
@@ -169,7 +178,7 @@ def _api_port() -> int:
 
 def _uses_local_omniroute() -> bool:
     """False when OMNIROUTE_URL points elsewhere or ULTRON_PROVIDER skips OmniRoute."""
-    if os.environ.get("ULTRON_PROVIDER"):
+    if os.environ.get("ULTRON_PROVIDER") or os.environ.get("ORBI_LOCAL_CHAT") == "1":
         return False
     url = urlparse(os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128"))
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
@@ -179,8 +188,8 @@ def ensure_services() -> None:
     """Start OmniRoute and the Ultron server (hidden) unless already running."""
     global API, HUD, HUD_PORT
     out = open(HOME_DIR / "desktop-services.log", "ab")  # noqa: SIM115 -- lives as long as the children
-    if _uses_local_omniroute() and not _port_open(20128):
-        omni = Path(os.environ.get("APPDATA", "")) / "npm" / "omniroute.cmd"
+    omni = shutil.which("omniroute.cmd") if _uses_local_omniroute() else None
+    if omni and not _port_open(20128):
         log.info("Starting OmniRoute")
         _CHILDREN.append(
             subprocess.Popen(
@@ -194,7 +203,7 @@ def ensure_services() -> None:
     port = _api_port()
     API = f"http://127.0.0.1:{port}"
     HUD_PORT = _pick_port(5173, _is_hud, "ULTRON_HUD_PORT")
-    HUD = f"http://localhost:{HUD_PORT}/ultron"
+    HUD = f"http://localhost:{HUD_PORT}/orbi"
     if (port, HUD_PORT) != (8000, 5173):
         log.info(
             "Default ports are used by another app; Ultron uses API %d, HUD %d",
@@ -237,7 +246,7 @@ def ensure_services() -> None:
             )
         )
     for _ in range(180):
-        if (not _uses_local_omniroute() or _port_open(20128)) and _port_open(port):
+        if _port_open(port):
             return
         time.sleep(1)
     log.warning("Services did not come up in time")
@@ -282,11 +291,11 @@ def set_autostart(on: bool) -> None:
         if on:
             exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
             winreg.SetValueEx(
-                k, "Ultron", 0, winreg.REG_SZ, f'"{exe}" -m ultron.ultron_desktop'
+                k, ASSISTANT_NAME, 0, winreg.REG_SZ, f'"{exe}" -m ultron.ultron_desktop'
             )
         else:
             try:
-                winreg.DeleteValue(k, "Ultron")
+                winreg.DeleteValue(k, ASSISTANT_NAME)
             except FileNotFoundError:
                 pass
 
@@ -296,7 +305,7 @@ def autostart_on() -> bool:
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, "Ultron")
+            winreg.QueryValueEx(k, ASSISTANT_NAME)
             return True
     except OSError:
         return False
@@ -392,6 +401,11 @@ class Mouth:
 
         if self._sapi is None:
             self._sapi = comtypes.client.CreateObject("SAPI.SpVoice")
+            for voice in self._sapi.GetVoices():
+                languages = voice.GetAttribute("Language").split(";")
+                if any(int(value, 16) & 0x3FF == 0x0A for value in languages if value):
+                    self._sapi.Voice = voice
+                    break
         self._sapi.Speak(text, 1)  # async
         while gen == self.gen and not self._sapi.WaitUntilDone(100):
             pass
@@ -445,7 +459,7 @@ def _persona(text: str) -> str:
     from ultron.engine.openai_compat_engines import OmniRouteEngine
 
     text = OmniRouteEngine._persona(text)
-    creator = os.environ.get("ULTRON_CREATOR", "").strip()
+    creator = creator_name()
     if creator:  # swapped in on this PC only, right before speaking
         text = re.sub(
             r"\bcreated by (my|your) creator\b",
@@ -458,9 +472,9 @@ def _persona(text: str) -> str:
 
 class Brain:
     SYSTEM = (
-        "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+        f"Eres {ASSISTANT_NAME}, el asistente personal del usuario. "
+        "Habla en español latinoamericano, de forma cálida, directa y precisa. "
+        "Responde en voz alta en una a tres frases breves. Pide una aclaración si hace falta."
     )
 
     def __init__(self, mouth: Mouth):
@@ -471,11 +485,6 @@ class Brain:
         self.history.append({"role": "user", "content": text})
         messages = [
             {"role": "system", "content": self.SYSTEM},
-            {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
-            {
-                "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
-            },
             *self.history[-12:],
         ]
         gen = self.mouth.gen
@@ -498,7 +507,7 @@ class Brain:
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry sir, I can't reach my brain right now."
+            full = full or "No pude conectarme al modelo. Comprueba que Ollama esté abierto."
             pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
@@ -548,7 +557,7 @@ def list_mics() -> list[str]:
 
 # "Learn my voice" opens the voice setup in the window (recording there, never by ear:
 # by ear it learned Ultron's own prompts). The server answers it and "forget my voice".
-_LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
+_LEARN = re.compile(r"\b((learn|train on|record|set up|remember) my voice|aprende mi voz)\b", re.I)
 
 
 class Ears:
@@ -559,11 +568,11 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
+        # No ready-made offline ORBI detector exists, so a tiny Whisper model checks the
         # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        wake = WhisperModel("tiny", device="cpu", compute_type="int8", cpu_threads=2)
         stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
+            os.environ.get("ORBI_STT_MODEL") or os.environ.get("ULTRON_DESKTOP_STT", "base"),
             device="cpu",
             compute_type="int8",
         )
@@ -573,9 +582,9 @@ class Ears:
     def burst_text(wake, audio: np.ndarray) -> str:
         segs, _ = wake.transcribe(
             audio,
-            language="en",
+            language="es",
             beam_size=1,
-            hotwords="Ultron",
+            hotwords=WAKE_WORD,
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -707,7 +716,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say("Te escucho.")
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -716,7 +725,7 @@ class Ears:
         # ("bug boundary"). For more accuracy set ULTRON_DESKTOP_STT=small (about 4x slower on CPU).
         segs, _ = stt.transcribe(
             audio,
-            language="en",
+            language="es",
             beam_size=5,
             vad_filter=True,
             initial_prompt=_STT_HINTS,
@@ -727,7 +736,7 @@ class Ears:
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say("Te escucho.")
                 self.app.conversing = True
             return
         if not voice_id.is_owner(audio):
@@ -773,7 +782,7 @@ def _hud_window() -> int:
         title, cls = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, title, 64)
         user32.GetClassNameW(hwnd, cls, 64)
-        if title.value == "Ultron" and cls.value == "Chrome_WidgetWin_1":
+        if title.value == ASSISTANT_NAME and cls.value == "Chrome_WidgetWin_1":
             found.append(hwnd)
         return True
 
@@ -804,7 +813,7 @@ def open_hud() -> None:
             port = next((p for p in ports if _is_hud(p)), None)
             if port:
                 url = (
-                    f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
+                    f"http://localhost:{port}/orbi?app=1"  # app=1: the page can float
                 )
                 break
             time.sleep(1)
@@ -878,7 +887,7 @@ def orb_frames(state: str, size: int):
 
 
 def widget_label_font(size: int) -> tuple[str, int, str]:
-    """Font for the "ULTRON" label under the orb, which is ``size`` pixels wide.
+    """Font for the ORBI label under the orb, which is ``size`` pixels wide.
 
     ``size`` is already scaled to real pixels for the display DPI. Tk reads a
     positive font size as points and scales points by the DPI again, so the
@@ -931,14 +940,14 @@ class Widget:
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
+        # ORBI under the orb - shadow first for legibility on any wallpaper.
         font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
         self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
+            self.SIZE // 2 + 1, ty + 1, text=ASSISTANT_NAME, fill="#1a0202", font=font
         )
         self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
+            self.SIZE // 2, ty, text=ASSISTANT_NAME, fill="#ff3b2e", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
@@ -974,7 +983,7 @@ class Widget:
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
         self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
-        self.menu.add_command(label="Open Ultron", command=open_hud)
+        self.menu.add_command(label=f"Open {ASSISTANT_NAME}", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
         for ev, fn in (
             ("<ButtonPress-1>", self._down),
@@ -1097,14 +1106,14 @@ class UltronApp:
         "starting": (110, 110, 110),
     }
     TIPS = {
-        "idle": 'Ultron: say "Ultron"',
-        "follow": "Ultron: listening for your follow-up",
-        "hearing": "Ultron: hearing you",
-        "thinking": "Ultron: thinking",
-        "speaking": "Ultron: speaking",
-        "paused": "Ultron: microphone off",
-        "error": "Ultron: microphone problem (see desktop.log)",
-        "starting": "Ultron: starting up",
+        "idle": f'{ASSISTANT_NAME}: say "{WAKE_WORD}"',
+        "follow": f"{ASSISTANT_NAME}: listening for your follow-up",
+        "hearing": f"{ASSISTANT_NAME}: hearing you",
+        "thinking": f"{ASSISTANT_NAME}: thinking",
+        "speaking": f"{ASSISTANT_NAME}: speaking",
+        "paused": f"{ASSISTANT_NAME}: microphone off",
+        "error": f"{ASSISTANT_NAME}: microphone problem (see desktop.log)",
+        "starting": f"{ASSISTANT_NAME}: starting up",
     }
 
     def __init__(self):
@@ -1163,7 +1172,7 @@ class UltronApp:
                     ):  # don't read out stale reminders
                         self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "Ultron")
+                            self.icon.notify(ev["text"][:250], ASSISTANT_NAME)
             except Exception:
                 pass
             # the float and Pilot's pill follow quickly
@@ -1220,14 +1229,14 @@ class UltronApp:
             for n in list_mics()
         ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item(f"Open {ASSISTANT_NAME}", lambda *_: open_hud(), default=True),
             Item(
                 "Floating widget",
                 lambda *_: self.toggle_widget(),
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                f'Listening ("{WAKE_WORD}")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
@@ -1249,12 +1258,12 @@ class UltronApp:
             ),
             pystray.Menu.SEPARATOR,
             Item(
-                "Support Ultron",
+                "Open Ultron credits",
                 lambda *_: webbrowser.open(
                     "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
                 ),
             ),
-            Item("Quit Ultron", self.quit),
+            Item(f"Quit {ASSISTANT_NAME}", self.quit),
         )
 
     def toggle_widget(self) -> None:
@@ -1274,15 +1283,15 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        self.mouth.say("Hola, soy Orbi. Te escucho.")
 
     def run(self) -> None:
         import pystray
 
         self.icon = pystray.Icon(
-            "ultron",
+            "orbi",
             self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
+            f"{ASSISTANT_NAME}: starting up",
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
@@ -1325,7 +1334,7 @@ def main() -> None:
         watchdog()
         return
     # One copy only (a second one would answer every question twice).
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
+    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\OrbiDesktop")
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
             open_hud()
@@ -1347,12 +1356,12 @@ def main() -> None:
 if __name__ == "__main__":
     if "--check" in sys.argv:  # quick self-check, no mic or tray
         assert (
-            _WAKE_PREFIX.sub("", "Hey Ultron, what's the time?").strip()
+            _WAKE_PREFIX.sub("", "Hey Orbi, what's the time?").strip()
             == "what's the time?"
         )
         assert (
-            _WAKE_PREFIX.match(" He Ultron")
-            and _WAKE_PREFIX.match("Altron.")
+            _WAKE_PREFIX.match(" Hey Orbi")
+            and _WAKE_PREFIX.match("Orbit.")
             and not _WAKE_PREFIX.match("Ultraviolet light")
         )
         assert _HALLUCINATION.match("Thank you.") and not _HALLUCINATION.match(

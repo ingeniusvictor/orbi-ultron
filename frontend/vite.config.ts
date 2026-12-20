@@ -34,11 +34,13 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Ultron',
-        short_name: 'Ultron',
-        description: 'On-device AI assistant',
-        theme_color: '#161618',
-        background_color: '#161618',
+        name: 'ORBI',
+        short_name: 'ORBI',
+        description: 'Asistente personal en español',
+        lang: 'es',
+        start_url: '/orbi',
+        theme_color: '#06121f',
+        background_color: '#06121f',
         display: 'standalone',
         icons: [
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

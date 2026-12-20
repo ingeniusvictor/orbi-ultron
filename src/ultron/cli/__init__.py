@@ -35,7 +35,7 @@ def _should_skip_update_check(ctx: click.Context, argv: list[str]) -> bool:
 
 
 @click.group(
-    help="Ultron — modular AI assistant backend",
+    help="ORBI - your personalized local-first AI assistant",
     invoke_without_command=True,
 )
 @click.version_option(version=ultron.__version__, prog_name="ultron")

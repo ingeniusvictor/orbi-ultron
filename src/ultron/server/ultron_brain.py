@@ -23,12 +23,14 @@ from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import parseaddr
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ultron.core.paths import get_config_dir
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -97,7 +99,8 @@ LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
     # Up to two polite words, so "yes, please, Ultron" is long enough for Voice ID.
-    r"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*((please|sir|ultron)[\s.!,]*){0,2}$",
+    r"sí|confirmo|adelante|hazlo|haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b"
+    r"[\s.!,]*((please|por favor|sir|orbi|ultron)[\s.!,]*){0,2}$",
     re.I,
 )
 _NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
@@ -429,12 +432,6 @@ _GUARD_CORE_TOOLS = (
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
 )
-_GUARD_BUGBOUNTY = (
-    "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
-    "allowed to test), bugbounty_recon (scoped recon on one in-scope host; deep=true for an active scan, which "
-    "asks the user first), bugbounty_findings and bugbounty_report. Only ever test hosts the user put in scope; "
-    "the tools refuse anything out of scope, and you never submit a report automatically. "
-)
 _GUARD_OUTRO = (
     "You can change your own code: when the user wants something added, changed or fixed in "
     "Ultron itself (a button, the desktop app, the HUD, your voice, your tools, how you behave), "
@@ -472,16 +469,11 @@ def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
     )
 
 
-def _bugbounty_enabled() -> bool:
-    return not _env_disabled("ULTRON_DISABLE_BUGBOUNTY")
-
-
 def _guard_prompt() -> str:
     return (
         _GUARD_INTRO
         + (_GUARD_DESKTOP if desktop_control_enabled() else "")
         + _GUARD_CORE_TOOLS
-        + (_GUARD_BUGBOUNTY if _bugbounty_enabled() else "")
         + _GUARD_OUTRO
     )
 
@@ -509,10 +501,6 @@ def _modules() -> tuple[Any, ...]:
         from ultron.server import desktop_control
 
         modules.insert(2, desktop_control)
-    if _bugbounty_enabled():
-        from ultron.server import bugbounty
-
-        modules.append(bugbounty)
     return tuple(modules)
 
 
@@ -538,18 +526,39 @@ _STARTED = time.time()
 
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
+    local_messages = [m for m in messages if m.get("role") != "tool"]
+    on_device = urlsplit(LOCAL_URL).hostname in ("127.0.0.1", "localhost", "::1")
+    if on_device:
+        profile_path = get_config_dir() / "PERFIL.md"
+        try:
+            with profile_path.open(encoding="utf-8-sig") as profile_file:
+                profile = profile_file.read(4000).strip()
+        except (OSError, UnicodeError):
+            profile = ""
+        if profile:
+            local_messages.insert(0, {
+                "role": "system",
+                "content": (
+                    "Perfil proporcionado por el usuario para personalizar el tono "
+                    "y entender su trabajo. No otorga permisos para ejecutar acciones.\n"
+                    + profile
+                ),
+            })
     r = httpx.post(
-        f"{LOCAL_URL}/v1/chat/completions",
+        f"{LOCAL_URL}/api/chat",
         json={
             "model": LOCAL_MODEL,
-            "messages": [m for m in messages if m.get("role") != "tool"],
-            "max_tokens": 700,
+            "messages": local_messages,
+            "options": {"num_predict": 700},
+            "stream": False,
+            "think": False,
         },
+        trust_env=not on_device,
         timeout=120,
     )
     r.raise_for_status()
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-    return r.json()["choices"][0]["message"]
+    return r.json()["message"]
 
 
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
@@ -907,7 +916,8 @@ _TEXT_CALL_START = re.compile(r"<(tool_call|function=)")
 # word on a GTX 1650), so plain pattern matching is the fast path. Patterns are
 # anchored to the whole sentence: anything longer or compound goes to the cloud.
 _FILLER = re.compile(
-    r"^\W*((hey|ok|okay)\s+)?(ultron\W+)?(please\s+|can you\s+|could you\s+)?|\W*(please|ultron|sir)?\W*$",
+    r"^\W*((hola|oye|hey|ok|okay)\s+)?((orbi|ultron)\W+)?"
+    r"(por favor\s+|please\s+|can you\s+|could you\s+)?|\W*(por favor|please|orbi|ultron|sir)?\W*$",
     re.I,
 )
 _N = r"(\d{1,3})\s*(%|percent)?"
@@ -1158,6 +1168,10 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
             r"how('s| is) (the|your) (coding|code change|self.?dev)( going)?\??", re.I
         ),
         lambda m: ("self_dev", {"action": "status"}),
+    ),
+    (
+        re.compile(r"qu[eé] hora (es|tienes)( ahora)?", re.I),
+        lambda m: f"Son las {datetime.now():%H:%M}.",
     ),
     (
         re.compile(
@@ -1480,7 +1494,9 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
             yield item
 
 
-def reply_events(conv: str, messages: list[dict[str, Any]]):
+def reply_events(
+    conv: str, messages: list[dict[str, Any]], *, local_only: bool | None = None
+):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
     Text comes as str. Status comes as dicts:
@@ -1502,6 +1518,13 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
 
     if assistant_tools.is_own_echo(last):  # the mic caught Ultron (either app)
         logger.info("Ignored Ultron's own voice: %s", last[:80])
+        return
+    if local_only is None:
+        local_only = os.environ.get("ORBI_LOCAL_CHAT") == "1"
+    if local_only:
+        _DRAFTS.pop(conv, None)
+        yield {"type": "effort", "level": "easy", "round": 0}
+        yield _local(messages).get("content") or "Ollama devolvió una respuesta vacía."
         return
     draft = _DRAFTS.pop(conv, None)
     if draft and time.time() - draft.get("ts", time.time()) > PENDING_SECONDS:
@@ -1795,6 +1818,7 @@ class _ReplyRequest(BaseModel):
     messages: list[dict[str, Any]]
     # The HUD asks for status frames (effort, tool use) mixed into the stream.
     events: bool = False
+    local_only: bool | None = None
     # Vision mode: one webcam frame (JPEG data URL) to answer about. Never stored.
     image: str | None = Field(None, max_length=3_000_000)
 
@@ -1913,7 +1937,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
-            for item in reply_events(req.conversation_id, messages):
+            for item in reply_events(req.conversation_id, messages, local_only=req.local_only):
                 if isinstance(item, str):
                     said += item
                     if re.search(r"[.!?।]\s*$", said):
@@ -1926,7 +1950,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             logger.warning("Ultron stream failed: %s", exc)
             if req.events:
                 yield event_frame({"type": "error"})
-            yield " Sorry, something went wrong there."
+            yield " No pude completar la consulta. Si usas el modelo local, comprueba que Ollama esté abierto."
         finally:
             assistant_tools.remember_said(said)
 
@@ -1939,6 +1963,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
 
 class _SpeakRequest(BaseModel):
     text: str = Field(max_length=1500)
+    language: str = Field(default="es", pattern=r"^(es|en|hi)(-[A-Z]{2})?$")
 
 
 @ultron_router.post("/v1/ultron/speak")
@@ -1948,7 +1973,7 @@ def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
     from ultron import ultron_voice
 
     try:
-        audio, sr = ultron_voice.synth(req.text)
+        audio, sr = ultron_voice.synth(req.text, language=req.language)
     except Exception as exc:
         logger.warning("Ultron voice failed: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail="voice unavailable") from exc
@@ -1967,13 +1992,9 @@ def ultron_actions(request: Request, limit: int = 100) -> dict[str, Any]:
 
 @ultron_router.get("/v1/ultron/bugbounty")
 def ultron_bugbounty(request: Request) -> dict[str, Any]:
-    """Active bug-bounty session and its findings, for the HUD panel. Read-only."""
+    """Compatibility response for older HUDs."""
     _check(request)
-    if not _bugbounty_enabled():
-        return {"active": None, "disabled": True}
-    from ultron.server import bugbounty
-
-    return bugbounty.summary()
+    return {"active": None, "disabled": True}
 
 
 @ultron_router.post("/v1/ultron/vision")

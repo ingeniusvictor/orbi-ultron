@@ -11,15 +11,8 @@ type Voice = { lines: string[]; enrolled: boolean } | null;
 
 // What Ultron can do, grouped, with something to say for each (matches its tools).
 const SKILLS: Array<[string, string, string]> = [
-  ['Everyday', 'Weather, web search, news, reminders, your Google Calendar, a morning brief', '“Ultron, remind me at 6 to call mom”'],
-  ['Mail', 'Reads your unread Gmail and drafts replies; nothing is sent until you say yes', '“Ultron, any new email?”'],
-  ['Your PC', 'Opens and closes apps and sites, finds and moves files, music and volume, brightness, lock, sleep, startup apps, clean temp files', '“Ultron, open Spotify and turn the volume up”'],
-  ['Screen and browser', 'Reads what is on your screen, drives a browser (open, click, type, read pages)', '“Ultron, what is on my screen?”'],
-  ['System', 'Live CPU, memory, graphics and app usage; a full system check scored in percent', '“Ultron, system check please”'],
-  ['Memory', 'Remembers facts you tell it, recalls or forgets them', '“Ultron, remember I live in Pune”'],
-  ['Itself', 'Runs its own regression tests, checks the health of your PC, and restarts itself', '“Ultron, run a self test”'],
-  ['Security', 'Bug-bounty recon on programs you are authorized for, with findings and a report', '“Ultron, start a bug bounty on example.com”'],
-  ['Your voice', 'Answers only your voice once it has learned it. Reset it any time in Settings', '“Ultron, learn my voice” · “forget my voice”'],
+  ['Preguntas', 'Conversa en español y explica ideas con el modelo local.', '«Orbi, explícame cómo funciona el Wi-Fi»'],
+  ['Tu voz', 'Registra tu voz y vuelve a configurarla cuando quieras desde Ajustes.', '«Orbi, aprende mi voz»'],
 ];
 
 export function UltronTour({ start, onClose }: { start: number; onClose: () => void }) {
@@ -31,7 +24,7 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
       .then((d) => d && setVoice(d))
       .catch(() => undefined);
   }, []);
-  const steps = ['Welcome', 'Talking', 'What I can do', 'Your screen', 'Your voice', 'Ready'];
+  const steps = ['Bienvenida', 'Conversación', 'Capacidades', 'Pantalla', 'Tu voz', 'Listo'];
   const last = step === steps.length - 1;
   // Skipping or finishing without a voiceprint still asks for one (it's what keeps
   // Ultron from obeying its own voice, videos and other people). "Later" on that step closes.
@@ -45,26 +38,24 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
         <small className="jv-tour-count">Step {step + 1} of {steps.length} · {steps[step]}</small>
         {step === 0 && (
           <>
-            <h2>I'm Ultron</h2>
-            <p>Your assistant on this PC. I answer questions, run your PC, read your mail, set reminders and check on your system, all by voice.</p>
-            <p>This quick setup shows you around and learns your voice, so I only take orders from you. It takes about a minute.</p>
+            <h2>Soy ORBI</h2>
+            <p>Háblame o escríbeme en español. Puedes registrar tu voz para que reconozca tus órdenes.</p>
           </>
         )}
         {step === 1 && (
           <>
-            <h2>Talking to me</h2>
+            <h2>Habla con ORBI</h2>
             <ul>
-              <li>Start with <b>“Ultron”</b>, then ask. For a minute after I answer, just keep talking.</li>
-              <li>Press <kbd>Space</kbd> or click the orb to turn listening on and off.</li>
-              <li>Talk over me, or say <b>“stop”</b>, to cut me off.</li>
-              <li>Prefer typing? Use the box at the bottom.</li>
-              <li>Anything that sends, deletes, pays or posts waits for your <b>“yes”</b>.</li>
+              <li>Presiona <kbd>Espacio</kbd> o pulsa el orbe para activar o pausar el micrófono.</li>
+              <li>Di <b>«Orbi»</b> si activaste la palabra de inicio en Ajustes.</li>
+              <li>Me puedes interrumpir diciendo <b>«para»</b>.</li>
+              <li>Para escribir, usa el campo al pie de la pantalla.</li>
             </ul>
           </>
         )}
         {step === 2 && (
           <>
-            <h2>What I can do</h2>
+            <h2>Qué puedo hacer</h2>
             <dl className="jv-skills">
               {SKILLS.map(([name, what, ex]) => (
                 <div key={name}>
@@ -77,34 +68,30 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
         )}
         {step === 3 && (
           <>
-            <h2>Your screen</h2>
+            <h2>Tu pantalla</h2>
             <ul>
-              <li><b>Left:</b> the transcript of what we said.</li>
-              <li><b>Right:</b> System (CPU, memory, graphics, brain speed), Now (what I'm doing) and Self test.</li>
-              <li>Click a card's title to fold it away.</li>
-              <li><b>Top right:</b> everything I did, and Settings. Settings can reset your voice and replay this tour.</li>
+              <li>La conversación aparece a la izquierda y el estado del sistema a la derecha.</li>
+              <li>En Ajustes puedes elegir la voz, registrar la tuya y volver a este recorrido.</li>
             </ul>
           </>
         )}
         {step === VOICE && <VoiceSetup voice={voice} setVoice={setVoice} />}
         {last && (
           <>
-            <h2>You're set</h2>
-            <p>Try saying:</p>
+            <h2>Listo para conversar</h2>
             <ul>
-              <li>“Ultron, what's the weather?”</li>
-              <li>“Ultron, system check please.”</li>
-              <li>“Ultron, remind me in ten minutes to stretch.”</li>
+              <li>«Orbi, cuéntame cómo te llamas».</li>
+              <li>«Orbi, explícame qué es una aurora boreal».</li>
             </ul>
-            <p>Press <kbd>Space</kbd> to start listening.</p>
+            <p>Presiona <kbd>Espacio</kbd> para empezar.</p>
           </>
         )}
         <footer className="jv-tour-foot">
-          {!last && <button className="jv-reset" onClick={step === VOICE ? onClose : close}>{step === VOICE ? 'Later' : 'Skip setup'}</button>}
+          {!last && <button className="jv-reset" onClick={step === VOICE ? onClose : close}>{step === VOICE ? 'Más tarde' : 'Saltar'}</button>}
           <span />
-          {step > 0 && <button className="jv-reset" onClick={() => setStep(step - 1)}>Back</button>}
+          {step > 0 && <button className="jv-reset" onClick={() => setStep(step - 1)}>Atrás</button>}
           <button className="jv-reset jv-go" onClick={() => (last ? close() : setStep(step + 1))} autoFocus>
-            {last ? 'Finish' : 'Next'}
+            {last ? 'Terminar' : 'Siguiente'}
           </button>
         </footer>
       </section>

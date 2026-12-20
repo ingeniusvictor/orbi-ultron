@@ -1,4 +1,4 @@
-"""Ultron — modular AI assistant backend with composable intelligence primitives."""
+"""ORBI - a personalized AI assistant built on OpenUltron and OpenJarvis."""
 
 from __future__ import annotations
 

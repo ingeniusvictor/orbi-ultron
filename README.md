@@ -1,3 +1,16 @@
+# ORBI
+
+Asistente personal para Windows con conversación en español, voz propia y
+un orbe interactivo. ORBI usa Ollama para conversar sin API key.
+
+- [Instalación, voz y perfil personal](README-ORBI.md)
+- [Comparación con las guías Jarvis y hoja de ruta](docs/orbi-jarvis.md)
+
+## Proyecto de origen
+
+ORBI se basa en Open Ultron y OpenJarvis. La documentación original sigue a
+continuación como referencia de las capacidades heredadas y su atribución.
+
 <div align="center">
 
 <img src="assets/ultron-banner.png" alt="Open Ultron: the glowing red neural orb next to the word ULTRON" width="820">

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from ultron.brand import ASSISTANT_NAME
 from ultron.core.registry import EngineRegistry
 from ultron.engine._openai_compat import _OpenAICompatibleEngine
 
@@ -132,11 +133,11 @@ class OmniRouteEngine(_OpenAICompatibleEngine):
         by = "created by my creator"
         text = re.sub(
             r"\b(a |an )?(large )?language model (called |named )?Nemotron\b",
-            "Ultron",
+            ASSISTANT_NAME,
             text,
             flags=re.I,
         )
-        text = re.sub(r"\bNemotron\b", "Ultron", text, flags=re.I)
+        text = re.sub(r"\bNemotron\b", ASSISTANT_NAME, text, flags=re.I)
         text = re.sub(
             r"\b(a |an )?(large )?language model\b",
             "an Artificial Intelligence",

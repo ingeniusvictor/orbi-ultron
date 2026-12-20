@@ -1,4 +1,4 @@
-"""Ultron's voice: a deep Edge neural voice plus a metallic, layered effect.
+"""ORBI's voice: a Spanish neural voice with a light layered effect.
 
 Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
@@ -15,9 +15,7 @@ import threading
 
 import numpy as np
 
-VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
-PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
-RATE = os.environ.get("ULTRON_RATE", "-6%")
+VOICES = {"es": "es-MX-DaliaNeural", "en": "en-US-ChristopherNeural"}
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
 HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
@@ -44,7 +42,7 @@ def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     """Metallic resonance + a second, slightly late voice + a faint digital buzz."""
     from scipy.signal import butter, lfilter
 
-    k = float(os.environ.get("ULTRON_FX", "1")) if amount is None else amount
+    k = float(os.environ.get("ORBI_VOICE_FX", os.environ.get("ULTRON_FX", "0.22"))) if amount is None else amount
     x = audio.mean(axis=1) if audio.ndim > 1 else audio
     x = x.astype(np.float32)
     if k <= 0:
@@ -80,22 +78,27 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+def synth(
+    text: str, voice: str | None = None, *, language: str = "es"
+) -> tuple[np.ndarray, int]:
+    """Return ORBI's synthesized audio. The Edge voice needs internet."""
     import edge_tts
     import soundfile as sf
 
     async def grab() -> bytes:
-        buf = b""
+        buf = bytearray()
+        lang = language.split("-")[0]
+        default = HINDI_VOICE if lang == "hi" or is_hindi(text) else VOICES.get(lang, VOICES["es"])
+        selected = voice or os.environ.get("ORBI_VOICE") or os.environ.get("ULTRON_VOICE") or default
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
-            rate=RATE,
-            pitch=PITCH,
+            selected,
+            rate=os.environ.get("ORBI_VOICE_RATE", os.environ.get("ULTRON_RATE", "-4%")),
+            pitch=os.environ.get("ORBI_VOICE_PITCH", os.environ.get("ULTRON_PITCH", "-3Hz")),
         ).stream():
             if chunk["type"] == "audio":
-                buf += chunk["data"]
-        return buf
+                buf.extend(chunk["data"])
+        return bytes(buf)
 
     data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
     return fx(data, sr), sr
@@ -131,7 +134,7 @@ if __name__ == "__main__":
     print("ultron fx ok")
     if len(sys.argv) > 1:  # python -m ultron.ultron_voice out.wav "text"
         a, r = synth(
-            sys.argv[2] if len(sys.argv) > 2 else "I am Ultron. How can I help, sir?"
+            sys.argv[2] if len(sys.argv) > 2 else "Hola, soy Orbi. ¿En qué te ayudo?"
         )
         open(sys.argv[1], "wb").write(wav_bytes(a, r))
         print("wrote", sys.argv[1])

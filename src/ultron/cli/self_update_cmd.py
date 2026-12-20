@@ -92,7 +92,7 @@ def _update_git_checkout(repo_root: Path) -> int:
 @click.command(
     "self-update",
     help=(
-        "Upgrade Ultron to the latest release. Detects how you "
+        "Upgrade ORBI from its configured upstream. Detects how you "
         "installed (pip, uv tool, editable git) and runs the right "
         "command. Use --check to only print the upgrade command "
         "without running it."

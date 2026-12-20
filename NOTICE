@@ -1,3 +1,11 @@
+ORBI
+Copyright 2026 ORBI project contributors.
+
+ORBI is a customized derivative of Open Ultron. The internal Python package
+and HTTP API retain the "ultron" name for compatibility. ORBI is an
+independent project and is not affiliated with or endorsed by the Open Ultron
+or OpenJarvis authors.
+
 Ultron (Open Ultron)
 Copyright 2026 Nitish (https://github.com/codeWithNitish01)
 

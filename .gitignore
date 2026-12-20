@@ -37,6 +37,8 @@ htmlcov/
 Thumbs.db
 
 # Secrets
+/PERFIL.md
+cloud-keys.env
 .env
 .env.*
 # ...but keep checked-in example/templates (never contain real secrets)
