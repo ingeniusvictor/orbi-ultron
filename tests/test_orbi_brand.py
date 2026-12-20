@@ -50,5 +50,15 @@ def test_profile_is_only_sent_to_on_device_ollama(monkeypatch, tmp_path) -> None
         monkeypatch.setattr(ultron_brain, "LOCAL_URL", host)
         assert ultron_brain._local(messages)["content"] == "Hola"
 
-    assert "Mi alias es Nube." in requests[0]["messages"][0]["content"]
-    assert requests[1]["messages"] == messages
+    assert "Mi alias es Nube." in requests[0]["messages"][1]["content"]
+    assert requests[1]["messages"][1:] == messages
+
+
+def test_spanish_identity_uses_verified_attribution(monkeypatch) -> None:
+    from ultron.server import assistant_tools
+
+    monkeypatch.setattr(assistant_tools, "is_own_echo", lambda text: False)
+    messages = [{"role": "user", "content": "Orbi, ¿quién eres?"}]
+    assert list(ultron_brain.reply_events("identity", messages, local_only=True)) == [
+        "Soy ORBI, tu asistente personal basado en Open Ultron y OpenJarvis."
+    ]

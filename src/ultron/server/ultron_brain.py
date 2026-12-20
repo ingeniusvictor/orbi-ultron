@@ -30,6 +30,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ultron.brand import ASSISTANT_NAME, WAKE_PATTERN
 from ultron.core.paths import get_config_dir
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.server.ultron_safety import log_action, recent_actions, redact
@@ -95,6 +96,12 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
 
 LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
+_ORBI_IDENTITY = re.compile(
+    rf"^\W*(?:(?:hola|oye)\s+)?(?:{WAKE_PATTERN}\W+)?"
+    r"(?:qui[eé]n eres|c[oó]mo te llamas|cu[aá]l es tu nombre|"
+    r"qui[eé]n te cre[oó]|de d[oó]nde vienes)\W*$",
+    re.I,
+)
 
 _YES = re.compile(
     r"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
@@ -526,7 +533,14 @@ _STARTED = time.time()
 
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
-    local_messages = [m for m in messages if m.get("role") != "tool"]
+    identity = {
+        "role": "system",
+        "content": (
+            f"Tu nombre es {ASSISTANT_NAME}. Eres un asistente personal basado en "
+            "Open Ultron y OpenJarvis. No inventes un autor, una empresa ni una afiliación."
+        ),
+    }
+    local_messages = [identity, *(m for m in messages if m.get("role") != "tool")]
     on_device = urlsplit(LOCAL_URL).hostname in ("127.0.0.1", "localhost", "::1")
     if on_device:
         profile_path = get_config_dir() / "PERFIL.md"
@@ -536,7 +550,7 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
         except (OSError, UnicodeError):
             profile = ""
         if profile:
-            local_messages.insert(0, {
+            local_messages.insert(1, {
                 "role": "system",
                 "content": (
                     "Perfil proporcionado por el usuario para personalizar el tono "
@@ -1518,6 +1532,10 @@ def reply_events(
 
     if assistant_tools.is_own_echo(last):  # the mic caught Ultron (either app)
         logger.info("Ignored Ultron's own voice: %s", last[:80])
+        return
+    if _ORBI_IDENTITY.fullmatch(last):
+        _DRAFTS.pop(conv, None)
+        yield f"Soy {ASSISTANT_NAME}, tu asistente personal basado en Open Ultron y OpenJarvis."
         return
     if local_only is None:
         local_only = os.environ.get("ORBI_LOCAL_CHAT") == "1"
